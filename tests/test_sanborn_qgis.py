@@ -1156,6 +1156,10 @@ class SanbornQgisPlanTests(unittest.TestCase):
                                 f"Sanborn 1911 - Tile {tile}", layer_id or f"tile-{tile}")
         return FakeLayerNode(layer)
 
+    @unittest.skipUnless(
+        PROTECTED_PROJECT.exists(),
+        "needs Joel's QGIS master project at its fixed path on his Mac",
+    )
     def test_master_project_is_the_file_joel_resaved_on_2026_09_28(self):
         import sanborn_batch
         self.assertEqual(PROTECTED_PROJECT.name, "JLS Master Map File with 1911 Sanborns.qgz")
