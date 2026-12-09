@@ -1,0 +1,21 @@
+# Python packages the engine (tools/) and its tests (tests/) import.
+#
+# Pins tested on 9 December 2026: the full suite
+# (python -m unittest discover -s tests) passed with these exact versions
+# under CPython 3.12 on Linux x86_64. Production runs on the python.org
+# Python 3.12 on Joel's Mac; compare these pins with what is installed there
+# before changing either.
+#
+# Install into the Python that runs the engine:
+#   /usr/local/bin/python3.12 -m pip install -r requirements.txt
+#
+# OpenCV comes from the headless wheel because the tools never open a window.
+# It installs the same cv2 module as opencv-python, so uninstall that package
+# first if it is present. The tools work with OpenCV 4 and 5.
+#
+# Not installed by pip: GDAL (gdal_translate, gdalwarp, gdalinfo, gdal_edit.py)
+# and the QGIS Python bindings come from the QGIS app; Tesseract and clang come
+# from the system. Run `python3 tools/sanborn_batch.py doctor` to check them.
+numpy==2.5.5
+opencv-python-headless==5.1.0.95
+pillow==13.0.0

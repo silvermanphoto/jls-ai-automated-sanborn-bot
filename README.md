@@ -151,6 +151,14 @@ The protected project at `JLS Master Map File with 1911 Sanborns.qgz` is never s
 Python, GDAL including `gdal_edit.py`, Tesseract, Pillow, OpenCV, and clang for the Apple Vision
 helper. `python3 tools/sanborn_batch.py doctor` reports what it finds.
 
+Install the Python packages from the pinned list at the repository root:
+
+    python3 -m pip install -r requirements.txt
+
+It covers NumPy, OpenCV and Pillow, at the versions the test suite last passed with. GDAL and the
+QGIS Python bindings come from the QGIS app, and Tesseract and clang from the system, so pip does
+not install them.
+
 Two notes on the current Mac toolchain, both outside this repository:
 
 - Homebrew's Python 3.14 has a broken `pyexpat` link and cannot parse XML, which stops the OSM
