@@ -10,7 +10,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
-from sanborn_geometry import StreetGeometry, constant_axis, intersect_axes
+from sanborn_geometry import StreetGeometry, constant_axis, hough_segments, intersect_axes
 
 
 class StreetGeometryTests(unittest.TestCase):
@@ -20,6 +20,19 @@ class StreetGeometryTests(unittest.TestCase):
         x, y = intersect_axes(diagonal, vertical)
         self.assertAlmostEqual(x, 1000)
         self.assertAlmostEqual(y, 300)
+
+    def test_hough_segments_accepts_opencv_4_and_5_shapes(self):
+        rows = [[10, 20, 300, 40], [5, 6, 7, 400]]
+        expected = [(10.0, 20.0, 300.0, 40.0), (5.0, 6.0, 7.0, 400.0)]
+        opencv4 = np.array(rows, dtype=np.int32).reshape(-1, 1, 4)
+        opencv5 = np.array(rows, dtype=np.int32)
+        self.assertEqual(hough_segments(opencv4), expected)
+        self.assertEqual(hough_segments(opencv5), expected)
+
+    def test_hough_segments_accepts_no_lines(self):
+        self.assertEqual(hough_segments(None), [])
+        self.assertEqual(hough_segments(np.empty((0, 4), dtype=np.int32)), [])
+        self.assertEqual(hough_segments(np.empty((0, 1, 4), dtype=np.int32)), [])
 
     def test_paired_boundaries_recover_diagonal_street_center(self):
         with tempfile.TemporaryDirectory() as temp:

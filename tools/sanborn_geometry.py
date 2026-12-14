@@ -8,6 +8,18 @@ from pathlib import Path
 import statistics
 
 import cv2
+import numpy as np
+
+
+def hough_segments(raw) -> list[tuple[float, float, float, float]]:
+    """Return HoughLinesP output as (x1, y1, x2, y2) tuples.
+
+    OpenCV 4 returns an N x 1 x 4 array (or None when nothing is found);
+    OpenCV 5 returns an N x 4 array (empty when nothing is found).
+    """
+    if raw is None:
+        return []
+    return [tuple(map(float, row)) for row in np.asarray(raw).reshape(-1, 4)]
 
 
 def constant_axis(orientation: str, coordinate: float) -> dict:
@@ -68,15 +80,13 @@ class StreetGeometry:
             maxLineGap=max(12, self.preview_width // 100),
         )
         self.segments: list[tuple[float, float, float, float, float]] = []
-        if raw is not None:
-            for row in raw:
-                x1, y1, x2, y2 = map(float, row[0])
-                x1 *= self.scale_x
-                x2 *= self.scale_x
-                y1 *= self.scale_y
-                y2 *= self.scale_y
-                length = math.hypot(x2 - x1, y2 - y1)
-                self.segments.append((x1, y1, x2, y2, length))
+        for x1, y1, x2, y2 in hough_segments(raw):
+            x1 *= self.scale_x
+            x2 *= self.scale_x
+            y1 *= self.scale_y
+            y2 *= self.scale_y
+            length = math.hypot(x2 - x1, y2 - y1)
+            self.segments.append((x1, y1, x2, y2, length))
 
     @staticmethod
     def _fit_labels(labels: list[dict], orientation: str) -> dict | None:

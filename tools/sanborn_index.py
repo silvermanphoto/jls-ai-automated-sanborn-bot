@@ -34,8 +34,8 @@ import sanborn_hashing
 
 TOOLS_DIR = Path(__file__).resolve().parent
 NATIVE_SOURCE = TOOLS_DIR / "sanborn_vision_ocr.m"
-DEFAULT_INDEX = Path(
-    "/Users/joelsilverman/Desktop/2024 Files/2024 Atlanta Map Book/"
+DEFAULT_INDEX = Path.home() / (
+    "Desktop/2024 Files/2024 Atlanta Map Book/"
     "Stage 1 -Orthorectified Atlanta Maps to print/"
     "1911 Sanborn Index Orthorectified_OSM_9point_finetuned_2026-07-14.tif"
 )
