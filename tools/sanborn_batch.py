@@ -54,6 +54,7 @@ from sanborn_georeference import (
 )
 from sanborn_index import (
     DEFAULT_INDEX as DEFAULT_INDEX_RASTER,
+    INDEX_RASTER_CRSES,
     map_to_pixel as index_map_to_pixel,
     pixel_to_map as index_pixel_to_map,
 )
@@ -1371,7 +1372,7 @@ def _validate_index_raster_evidence(record: dict, tile: int) -> None:
         or height <= 0
         or len(transform) != 6
         or not all(math.isfinite(value) for value in transform)
-        or str(evidence.get("crs", "")).upper() != "EPSG:3857"
+        or str(evidence.get("crs", "")).upper() not in INDEX_RASTER_CRSES
     ):
         fail(f"Tile {tile}'s index-raster geometry evidence is invalid.")
     if record.get("record_type") != "sanborn-manual-tile-seed-override":
@@ -1450,8 +1451,8 @@ def _validated_manual_seed_override(
         or int(base_raster.get("width", -1)) != int(raster.get("width", -2))
         or int(base_raster.get("height", -1)) != int(raster.get("height", -2))
         or base_raster.get("geotransform") != raster.get("geotransform")
-        or str(base_raster.get("crs", "")).upper() != "EPSG:3857"
-        or str(raster.get("crs", "")).upper() != "EPSG:3857"
+        or str(base_raster.get("crs", "")).upper() not in INDEX_RASTER_CRSES
+        or str(raster.get("crs", "")).upper() != str(base_raster.get("crs", "")).upper()
     ):
         fail(f"Tile {tile}'s manual seed no longer matches the shared index geometry.")
     seeds = record.get("seeds")
@@ -1536,6 +1537,7 @@ def _validated_manual_seed_override(
     if not isinstance(input_evidence, dict):
         fail(f"Tile {tile}'s manual seed has no coordinate input evidence.")
     transform = [float(value) for value in raster["geotransform"]]
+    raster_crs = str(raster.get("crs", "")).upper()
     raster_width = int(raster["width"])
     raster_height = int(raster["height"])
     try:
@@ -1587,7 +1589,7 @@ def _validated_manual_seed_override(
         expected_pixel_x = preview_x * raster_width / preview_width
         expected_pixel_y = preview_y * raster_height / preview_height
         expected_map_x, expected_map_y = index_pixel_to_map(
-            expected_pixel_x, expected_pixel_y, transform
+            expected_pixel_x, expected_pixel_y, transform, raster_crs
         )
     elif method == "map-coordinate":
         try:
@@ -1598,7 +1600,7 @@ def _validated_manual_seed_override(
         if str(input_evidence.get("crs", "")).upper() != "EPSG:3857":
             fail(f"Tile {tile}'s map-coordinate seed input is not EPSG:3857.")
         expected_pixel_x, expected_pixel_y = index_map_to_pixel(
-            expected_map_x, expected_map_y, transform
+            expected_map_x, expected_map_y, transform, raster_crs
         )
     else:
         fail(f"Tile {tile}'s manual seed has an unknown confirmation method.")
@@ -2474,6 +2476,115 @@ def cmd_index_build(args: argparse.Namespace) -> int:
     if args.stride:
         command.extend(["--stride", str(args.stride)])
     subprocess.run(command, check=True)
+    return 0
+
+
+def index_recheck(index_json: Path, database: Path, *, stamp: str | None = None) -> dict:
+    """Set aside the old index's confirmations so the engine can re-anchor to the live raster.
+
+    One-time step for a raster replaced at its recorded path (2026-10-29).  Nothing is
+    deleted: the seed record is copied, the per-tile manual overrides are moved intact
+    to a dated re-check folder, and every affected tile gets a queue event.  A re-check
+    manifest lists each confirmed location (old coordinates, reviewer, note) and each
+    tile whose stored seed or finished result was bound to the old raster.  Queue
+    statuses are not changed; locked and finished results stay fail-closed until a
+    reviewer re-checks them against the live raster."""
+    resolved = index_json.expanduser().resolve()
+    record, record_digest = _read_index_record(resolved)
+    evidence = record.get("index")
+    if not isinstance(evidence, dict) or not isinstance(evidence.get("path"), str):
+        fail("The tile-location seed file has no index-raster evidence to re-anchor from.")
+    raster = Path(evidence["path"]).expanduser().resolve()
+    if not raster.is_file():
+        fail(f"The recorded index raster is missing: {raster}")
+    live_digest = sha256(raster)
+    if live_digest == evidence.get("sha256"):
+        fail("The recorded index raster is unchanged; there is nothing to re-check.")
+    stamp = stamp or datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    archive = resolved.with_name(f"{resolved.stem}.superseded-{stamp}{resolved.suffix}")
+    override_dir = _manual_seed_override_path(resolved, 0).parent
+    recheck_dir = override_dir.with_name(f"{override_dir.name}-recheck-{stamp}")
+    manifest_path = resolved.with_name(f"index-recheck-{stamp}.json")
+    for path in (archive, recheck_dir, manifest_path):
+        if path.exists():
+            fail(f"Re-check destination already exists: {path}")
+
+    confirmed: list[dict] = []
+    if override_dir.is_dir():
+        for path in sorted(override_dir.glob("tile-*.json")):
+            override = json.loads(path.read_text(encoding="utf-8"))
+            seed = (override.get("seeds") or [{}])[0]
+            latest = (override.get("history") or [{}])[-1]
+            confirmed.append(
+                {
+                    "tile": override.get("tile"),
+                    "map_x": seed.get("map_x"),
+                    "map_y": seed.get("map_y"),
+                    "crs": seed.get("crs"),
+                    "tolerance": seed.get("suggested_max_distance"),
+                    "reviewer": latest.get("reviewer"),
+                    "note": latest.get("note"),
+                    "confirmed_utc": latest.get("confirmed_utc"),
+                    "file": str(recheck_dir / path.name),
+                    "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                }
+            )
+    with connect(database) as db:
+        rows = db.execute(
+            "SELECT tile, status, output_path, target_seed_provenance_json FROM tiles "
+            "WHERE target_seed_provenance_json IS NOT NULL OR status='verified' ORDER BY tile"
+        ).fetchall()
+        old_digest = str(evidence.get("sha256"))
+        bound = [
+            {"tile": int(row["tile"]), "status": row["status"], "output_path": row["output_path"]}
+            for row in rows
+            if row["status"] == "verified"
+            or old_digest in str(row["target_seed_provenance_json"] or "")
+        ]
+        manifest = {
+            "schema_version": 1,
+            "record_type": "sanborn-index-recheck",
+            "created_utc": utc_now(),
+            "reason": (
+                "The index raster at the recorded path was replaced; the engine is re-anchored "
+                "to the live file and these decisions must be re-checked against it."
+            ),
+            "old_index": evidence,
+            "old_seed_record": {"path": str(archive), "sha256": record_digest},
+            "live_raster": {"path": str(raster), "sha256": live_digest},
+            "confirmed_locations": confirmed,
+            "queue_tiles": bound,
+        }
+        shutil.copy2(resolved, archive)
+        if sha256(archive) != record_digest:
+            fail(f"The archived seed record does not match the original: {archive}")
+        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        if override_dir.is_dir():
+            os.rename(override_dir, recheck_dir)
+        detail = json.dumps({"manifest": str(manifest_path)}, sort_keys=True)
+        tiles = sorted({int(item["tile"]) for item in confirmed} | {item["tile"] for item in bound})
+        for tile in tiles:
+            event(db, tile, "index-recheck-required", detail)
+        db.commit()
+    return {
+        "manifest": str(manifest_path),
+        "archived_seed_record": str(archive),
+        "recheck_overrides": str(recheck_dir) if confirmed else None,
+        "confirmed_locations": len(confirmed),
+        "queue_tiles": len(bound),
+        "verified_tiles": sum(item["status"] == "verified" for item in bound),
+    }
+
+
+def cmd_index_recheck(args: argparse.Namespace) -> int:
+    index_json = args.index_json.expanduser().resolve()
+    # The same lock sanborn_index.py build holds, so a rebuild cannot run alongside.
+    lock_path = index_json.with_name(f".{index_json.name}.lock")
+    with lock_path.open("a+b") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        summary = index_recheck(index_json, args.database)
+    print(json.dumps(summary, indent=2))
+    print("Next: rebuild the seed record from the live raster with index-build.")
     return 0
 
 
@@ -3358,6 +3469,12 @@ def parse_args() -> argparse.Namespace:
     index_build.add_argument("--cluster-radius", type=float, default=55.0)
     index_build.add_argument("--maximum-tile", type=int, default=549)
     index_build.set_defaults(function=cmd_index_build)
+    index_recheck_parser = sub.add_parser(
+        "index-recheck",
+        help="One-time: set aside confirmations bound to a replaced index raster, for re-checking",
+    )
+    index_recheck_parser.add_argument("--index-json", type=Path, default=DEFAULT_INDEX_JSON)
+    index_recheck_parser.set_defaults(function=cmd_index_recheck)
     index_lookup = sub.add_parser(
         "index-lookup",
         help="Store one tile's independent index-map location safeguard",

@@ -2,7 +2,7 @@
 
 > Open findings from the 2026-09 code review: ~/.claude/overseer/reviews/2026-09/jls-ai-automated-sanborn-bot.md and ~/.claude/overseer/reviews/2026-09/sanborn-comparison.md. Mention them to Joel at the start of each session; delete this line once none are open.
 
-Use the local-first version 1.31 workflow. Read `AGENTS.md` for standing safety rules, `LOCAL BATCH ENGINE.md` for commands, and `AI AUTOMATED SANBORN BOT - MASTER INSTRUCTIONS.md` for the full evidence policy. Keep explanations in plain English, lead with the result, and make only the change asked for.
+Use the local-first version 1.32 workflow. Read `AGENTS.md` for standing safety rules, `LOCAL BATCH ENGINE.md` for commands, and `AI AUTOMATED SANBORN BOT - MASTER INSTRUCTIONS.md` for the full evidence policy. Keep explanations in plain English, lead with the result, and make only the change asked for.
 
 ## Sheet fitting — hard rule
 
@@ -69,7 +69,7 @@ Reviewer and note are mandatory. `--replace-existing` deliberately supersedes an
 - Every completed raster uses opacity 1.0, Brightness 0, Gamma 1.0, Contrast 0 (no channel stretch), and alpha band 4; since 2026-09-29 Joel's colour work is baked into the files, not applied as layer styling. Generated QGIS code must perform duplicate preflight and rollback and must contain no project-save call.
 - Earlier live Tile 236 evidence used an equivalent hash-bound plan, not a live schema-3 manifest. The present schema-3 revision was exercised in the installed QGIS 3.42.1 runtime with the real index and synthetic tiles; the unavailable QGIS MCP connection prevented a current run against Joel's open protected project. Keep those claims separate.
 
-Version 1.31 passes all 257 engine tests under the python.org Python 3.12 (`/usr/local/bin/python3.12 -m unittest discover -s tests`) with QGIS's GDAL appended to PATH, including real warping, embedded-provenance resume checks and a real read of a paper recipe through QGIS's GDAL. When using QGIS GDAL, set PROJ_LIB and PROJ_DATA to its Contents/Resources/proj folder and GDAL_DATA to Contents/Resources/gdal.
+Version 1.32 passes all 265 engine tests under the python.org Python 3.12 (`/usr/local/bin/python3.12 -m unittest discover -s tests`) with QGIS's GDAL appended to PATH, including real warping, embedded-provenance resume checks and a real read of a paper recipe through QGIS's GDAL. When using QGIS GDAL, set PROJ_LIB and PROJ_DATA to its Contents/Resources/proj folder and GDAL_DATA to Contents/Resources/gdal.
 
 
 2026-09-25 review integrity (1.18): Completed rasters validate against their frozen evidence, preserving their original renderer and software provenance. New approvals and warps still require current inputs and software. Archive validation may preserve withdrawn results but must never authorize their import. Sheets 486, 487, 493 and 494 require a fresh original-1958-topo packet with at least three independent checks before approval, finishing or import. Reopening retires active queue links while retaining historical evidence; failed archives restore originals and remove partial copies only after verified recovery.
@@ -168,6 +168,13 @@ Full account, rationale and commands: `ATLAS FINISHING.md`. The rules that must 
 - The white backing fills gaps enclosed by the atlas under 1,000 m2 (Joel, 2026-10-03); larger unmapped areas (Oakland Cemetery, rail yards) stay open and show the basemap. Set by `FILL_M2` in `_local/claude/bake/trace_backing.py`. The same backing layer sits under the sheets in the Sheets view (theme "Sheets" only); gaps in a view are judged with insets off there.
 - A hole whose rim labels all name one sheet means that sheet is misplaced (Tile 353, 2026-09-30). Rough seeds ("mean of neighbours") need checking.
 - Restart QGIS after changing the paper module; reloading it in place crashes QGIS. QGIS opens on downtown Atlanta via its `startup.py`.
+
+## Version 1.32 — index re-anchored to the 2026-10-29 raster (December 2026 review, SBOT-101)
+
+- Joel's decision (2026-12-15): the 29 October version of the 1911 index stays at its recorded path (`Stage 1 -Orthorectified Atlanta Maps to print/1911 Sanborn Index Orthorectified_OSM_9point_finetuned_2026-07-14.tif`, WGS 84 degrees, SHA-256 beginning 247a6286) and the engine is anchored to it. The July original (hash af98b5ea) sits in `~/Desktop/FIXED GEOREFERENCED MAPS TO DELETE/`; nothing there is to be moved or removed.
+- The index tools accept an EPSG:4326 index raster and convert its pixels to EPSG:3857; seeds stay EPSG:3857. `sanborn_batch.py index-recheck` (one-time) copied the old seed record, moved the 174 manual confirmations intact to `batch/index/tile-location-seeds-manual-overrides-recheck-20261215T183040Z/`, wrote `batch/index/index-recheck-20261215T183040Z.json` (each confirmed location with its old coordinates, reviewer and note, and the 387 queue tiles bound to the old raster, 46 of them verified), and logged an `index-recheck-required` event per tile. Statuses were left as they were; finished results stay fail-closed in placement until re-checked.
+- The seed record was rebuilt from the new raster: 348 seeds, 237 high-confidence. Against the July record, matching high-confidence seeds moved a median 58.5 m (47 map units east systematically, about 34 m scatter), inside the 250 m seed tolerance.
+- To re-check a confirmed location: `confirm-seed N --map-coordinate X Y` (old coordinates in the manifest, or a fresh read) with a reviewer and note. The QGIS importer's index-layer check (SBOT-102, open) still expects EPSG:3857.
 
 ## Version 1.31 — November 2026 review (on main since 2026-11-10)
 

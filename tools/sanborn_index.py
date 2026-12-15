@@ -40,6 +40,10 @@ DEFAULT_INDEX = Path.home() / (
     "1911 Sanborn Index Orthorectified_OSM_9point_finetuned_2026-07-14.tif"
 )
 MAX_MANUAL_SEED_DISTANCE = 250.0
+# The index raster may be stored in Web Mercator or in WGS 84 degrees (the
+# 2026-10-29 version Joel kept at the recorded path).  Seeds are always EPSG:3857.
+INDEX_RASTER_CRSES = frozenset({"EPSG:3857", "EPSG:4326"})
+WEB_MERCATOR_RADIUS = 6378137.0
 
 
 def fail(message: str) -> "NoReturn":
@@ -156,13 +160,19 @@ def raster_metadata(index_raster: Path) -> dict:
         fail("The index raster does not have a six-value geotransform.")
     if not isinstance(size, list) or len(size) != 2:
         fail("The index raster dimensions could not be read.")
-    if "Pseudo-Mercator" not in wkt and "3857" not in wkt:
-        fail("The index raster must be georeferenced in EPSG:3857.")
+    if "Pseudo-Mercator" in wkt or "3857" in wkt:
+        crs = "EPSG:3857"
+    elif wkt.lstrip().startswith(("GEOGCRS", "GEOGCS")) and re.search(
+        r'(ID\["EPSG",\s*4326\]|AUTHORITY\["EPSG",\s*"4326"\])\]\s*$', wkt
+    ):
+        crs = "EPSG:4326"
+    else:
+        fail("The index raster must be georeferenced in EPSG:3857 or EPSG:4326.")
     return {
         "width": int(size[0]),
         "height": int(size[1]),
         "geotransform": [float(value) for value in transform],
-        "crs": "EPSG:3857",
+        "crs": crs,
     }
 
 
@@ -381,11 +391,39 @@ def cluster_detections(detections: Iterable[dict], radius: float = 55.0) -> dict
     return result
 
 
-def pixel_to_map(x: float, y: float, transform: list[float]) -> tuple[float, float]:
+def index_raster_crs(value: object) -> str:
+    """Return the index raster's CRS label, refusing anything but the two supported."""
+    crs = str(value or "").upper()
+    if crs not in INDEX_RASTER_CRSES:
+        fail("The index raster must be georeferenced in EPSG:3857 or EPSG:4326.")
+    return crs
+
+
+def lonlat_to_web_mercator(lon: float, lat: float) -> tuple[float, float]:
+    if not (-180.0 <= lon <= 180.0 and -85.06 < lat < 85.06):
+        fail("A degree coordinate on the index raster lies outside Web Mercator's range.")
     return (
-        transform[0] + x * transform[1] + y * transform[2],
-        transform[3] + x * transform[4] + y * transform[5],
+        math.radians(lon) * WEB_MERCATOR_RADIUS,
+        math.log(math.tan(math.pi / 4.0 + math.radians(lat) / 2.0)) * WEB_MERCATOR_RADIUS,
     )
+
+
+def web_mercator_to_lonlat(x: float, y: float) -> tuple[float, float]:
+    return (
+        math.degrees(x / WEB_MERCATOR_RADIUS),
+        math.degrees(2.0 * math.atan(math.exp(y / WEB_MERCATOR_RADIUS)) - math.pi / 2.0),
+    )
+
+
+def pixel_to_map(
+    x: float, y: float, transform: list[float], crs: str = "EPSG:3857"
+) -> tuple[float, float]:
+    """Map an index-raster pixel to EPSG:3857, whatever the raster's own CRS."""
+    raster_x = transform[0] + x * transform[1] + y * transform[2]
+    raster_y = transform[3] + x * transform[4] + y * transform[5]
+    if index_raster_crs(crs) == "EPSG:4326":
+        return lonlat_to_web_mercator(raster_x, raster_y)
+    return raster_x, raster_y
 
 
 def build_seed_record(
@@ -400,7 +438,9 @@ def build_seed_record(
         best = options[0]
         full_x = float(best["preview_x"]) * metadata["width"] / preview_width
         full_y = float(best["preview_y"]) * metadata["height"] / preview_height
-        map_x, map_y = pixel_to_map(full_x, full_y, metadata["geotransform"])
+        map_x, map_y = pixel_to_map(
+            full_x, full_y, metadata["geotransform"], metadata.get("crs", "EPSG:3857")
+        )
         runner_up = options[1]["score"] if len(options) > 1 else 0.0
         ambiguous = bool(runner_up >= 0.72 * best["score"])
         quality = "high" if best["support"] >= 3 and not ambiguous else "review"
@@ -423,8 +463,12 @@ def build_seed_record(
     return seeds
 
 
-def map_to_pixel(x: float, y: float, transform: list[float]) -> tuple[float, float]:
-    """Invert a six-value GDAL affine transform."""
+def map_to_pixel(
+    x: float, y: float, transform: list[float], crs: str = "EPSG:3857"
+) -> tuple[float, float]:
+    """Map an EPSG:3857 point to an index-raster pixel by inverting its geotransform."""
+    if index_raster_crs(crs) == "EPSG:4326":
+        x, y = web_mercator_to_lonlat(x, y)
     determinant = transform[1] * transform[5] - transform[2] * transform[4]
     if not math.isfinite(determinant) or abs(determinant) < 1e-15:
         fail("The index raster geotransform cannot be inverted.")
@@ -481,8 +525,8 @@ def validate_index_relationship(record: dict, requested_raster: Path) -> tuple[P
         fail("The index JSON is missing valid raster dimensions.")
     if (stored_width, stored_height) != (live["width"], live["height"]):
         fail("The live index raster dimensions do not match the index JSON.")
-    if str(stored.get("crs", "")).upper() != "EPSG:3857" or live["crs"] != "EPSG:3857":
-        fail("The index JSON and live raster must both use EPSG:3857.")
+    if str(stored.get("crs", "")).upper() != index_raster_crs(live["crs"]):
+        fail("The index JSON and live raster must record the same supported CRS.")
     if not _same_geotransform(stored.get("geotransform"), live["geotransform"]):
         fail("The live index raster geotransform does not match the index JSON.")
     return raster, live, digest, fingerprint
@@ -615,7 +659,7 @@ def cmd_confirm(args: argparse.Namespace) -> int:
             fail("Preview coordinates lie outside the recorded index preview.")
         full_x = preview_x * metadata["width"] / preview_width
         full_y = preview_y * metadata["height"] / preview_height
-        map_x, map_y = pixel_to_map(full_x, full_y, metadata["geotransform"])
+        map_x, map_y = pixel_to_map(full_x, full_y, metadata["geotransform"], metadata["crs"])
         method = "preview-pixel"
         input_evidence = {
             "preview_x": preview_x,
@@ -626,7 +670,7 @@ def cmd_confirm(args: argparse.Namespace) -> int:
         map_x, map_y = (float(value) for value in map_coordinates)
         if not all(math.isfinite(value) for value in (map_x, map_y)):
             fail("Map coordinates must be finite numbers.")
-        full_x, full_y = map_to_pixel(map_x, map_y, metadata["geotransform"])
+        full_x, full_y = map_to_pixel(map_x, map_y, metadata["geotransform"], metadata["crs"])
         method = "map-coordinate"
         input_evidence = {"map_x": map_x, "map_y": map_y, "crs": "EPSG:3857"}
     if not (0 <= full_x < metadata["width"] and 0 <= full_y < metadata["height"]):
@@ -725,7 +769,7 @@ def cmd_confirm(args: argparse.Namespace) -> int:
         "width": metadata["width"],
         "height": metadata["height"],
         "geotransform": metadata["geotransform"],
-        "crs": "EPSG:3857",
+        "crs": metadata["crs"],
     }
     original_ocr = _deep_json_copy(previous)
     confirmation = {
