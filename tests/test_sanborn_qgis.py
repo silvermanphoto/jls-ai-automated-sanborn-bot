@@ -1441,7 +1441,8 @@ class SanbornQgisPlanTests(unittest.TestCase):
         baked.write_bytes(f"baked tile {tile}".encode())
         return baked.resolve()
 
-    def _finished_master(self, temp, plan, *, check_only=False, dirty=False, extra_root=()):
+    def _finished_master(self, temp, plan, *, check_only=False, dirty=False, extra_root=(),
+                         index_source="/tmp/index.tif"):
         """The master as ATLAS FINISHING.md 4c and check_master.py describe it."""
         project_file = Path(temp) / "JLS Master Map File with 1911 Sanborns.qgz"
         project_file.write_bytes(b"saved master")
@@ -1458,7 +1459,7 @@ class SanbornQgisPlanTests(unittest.TestCase):
             return FakeLayerNode(LiveRaster(self.VIEWING_COPY.format(n=n, tile=tile),
                                             f"Sanborn 1911 - Tile {tile}", layer_id=f"sheet-{tile}"))
 
-        index = FakeLayerNode(LiveRaster("/tmp/index.tif", plan["index_layer"], layer_id="index"))
+        index = FakeLayerNode(LiveRaster(index_source, plan["index_layer"], layer_id="index"))
         atlas = FakeLayerNode(LiveRaster("type=xyz&url=file:///1911%20SANBORN%20BAKED/tiles/{z}/{x}/{y}.webp",
                                          "1911 Atlanta Sanborns - atlas", layer_id="atlas"))
         inset = FakeLayerNode(LiveRaster(self.VIEWING_COPY.format(n=45, tile="154 INSET MAP"),
@@ -1516,6 +1517,42 @@ class SanbornQgisPlanTests(unittest.TestCase):
             self.assertEqual((layer.brightnessFilter().values, layer.renderer().alphaBand()), ([0, 1.0, 0], 4))
             self.assertEqual(project.layers["inset-154"].source(), self.VIEWING_COPY.format(n=45, tile="154 INSET MAP"))
             self.assertEqual(project_file.stat().st_mtime_ns, mtime)
+
+    def _index_viewing_copy(self, temp, original):
+        folder = Path(temp) / "LOD Viewing Copies 2026-10-04" / "017_1911 Sanborn Index"
+        folder.mkdir(parents=True)
+        vrt = folder / "Full resolution with eight LOD levels.vrt"
+        vrt.write_text("<VRTDataset/>", encoding="utf-8")
+        if original is not None:
+            (folder / "Verification.json").write_text(
+                json.dumps({"original_source": original}), encoding="utf-8")
+        return str(vrt)
+
+    def test_index_layer_on_a_viewing_copy_of_the_recorded_index_passes_check_only(self):
+        with tempfile.TemporaryDirectory() as temp:
+            self._bake(154)
+            plan = build_plan([write_manifest(Path(temp), 154)], check_only=True)
+            self.assertEqual(plan["index_viewing_copy"]["verification_file"], "Verification.json")
+            vrt = self._index_viewing_copy(temp, "/tmp/index.tif")
+            helpers, project, root, _, _ = self._finished_master(
+                temp, plan, check_only=True, index_source=vrt)
+            before = self._tree(root)
+            with mock.patch("builtins.print"):
+                result = helpers["prepare_sanborn_layers"]()
+            self.assertEqual(result["status"], "check-only")
+            self.assertEqual(self._tree(root), before)
+
+    def test_index_layer_on_a_viewing_copy_of_another_file_is_refused(self):
+        for original in ("/tmp/some other index.tif", None):
+            with self.subTest(original=original), tempfile.TemporaryDirectory() as temp:
+                self._bake(154)
+                plan = build_plan([write_manifest(Path(temp), 154)], check_only=True)
+                vrt = self._index_viewing_copy(temp, original)
+                helpers, project, root, _, _ = self._finished_master(
+                    temp, plan, check_only=True, index_source=vrt)
+                with mock.patch("builtins.print"), self.assertRaisesRegex(
+                        RuntimeError, "unexpected raster source"):
+                    helpers["prepare_sanborn_layers"]()
 
     def test_check_only_reports_the_replacement_and_changes_nothing(self):
         with tempfile.TemporaryDirectory() as temp:

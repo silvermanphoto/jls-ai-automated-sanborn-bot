@@ -1111,6 +1111,24 @@ def clear_macos_download_warning(path: Path) -> None:
         pass
 
 
+class NotJpeg2000(RuntimeError):
+    """gdalinfo ran and read the file as some format other than JPEG 2000."""
+
+
+# A JP2 file opens with this signature box; a bare codestream with SOC + SIZ.
+JP2_SIGNATURE = bytes.fromhex("0000000c6a5020200d0a870a")
+J2K_CODESTREAM_START = bytes.fromhex("ff4fff51")
+
+
+def _has_jpeg2000_signature(path: Path) -> bool:
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(len(JP2_SIGNATURE))
+    except OSError:
+        return False
+    return head == JP2_SIGNATURE or head.startswith(J2K_CODESTREAM_START)
+
+
 def image_info(path: Path) -> tuple[int, int]:
     gdalinfo = require_program("gdalinfo")
     result = subprocess.run(
@@ -1120,8 +1138,11 @@ def image_info(path: Path) -> tuple[int, int]:
         stdout=subprocess.PIPE,
     )
     info = json.loads(result.stdout)
-    if info.get("driverShortName") not in {"JP2OpenJPEG", "JP2KAK", "JPEG2000"}:
-        fail(f"Downloaded file is not recognized as JPEG2000: {path}")
+    driver = str(info.get("driverShortName", ""))
+    if not (driver.startswith("JP2") or driver == "JPEG2000"):
+        raise NotJpeg2000(
+            f"Downloaded file is not recognized as JPEG2000 (GDAL driver {driver}): {path}"
+        )
     return int(info["size"][0]), int(info["size"][1])
 
 
@@ -2000,9 +2021,12 @@ def prepare_one(db: sqlite3.Connection, tile: int) -> str:
     download(url, destination, expected_bytes)
     try:
         width, height = image_info(destination)
-    except Exception:
-        if destination.exists():
-            quarantine(destination, "not a readable JPEG2000 scan")
+    except NotJpeg2000:
+        # Only a file that is not JPEG 2000 by its own signature is set aside.
+        # A fault in the local map tools (gdalinfo missing, crashing or reading
+        # it with an unfamiliar driver) fails the sheet and leaves the scan.
+        if destination.exists() and not _has_jpeg2000_signature(destination):
+            quarantine(destination, "not a JPEG 2000 file")
         raise
     preview, spatial_ocr, seen = create_preview(tile, destination)
     digest = sha256(destination)

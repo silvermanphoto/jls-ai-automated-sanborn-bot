@@ -368,6 +368,51 @@ class BatchSafetyTests(unittest.TestCase):
 
         self.assertEqual(errors, [])
 
+    def _prepare_with_image_info_error(self, tile, content, error):
+        downloads = self.folder / "downloads"
+        downloads.mkdir(exist_ok=True)
+        scan = downloads / sanborn_batch.source_name(tile)
+        with mock.patch.object(sanborn_batch, "DOWNLOAD_DIR", downloads), \
+                mock.patch.object(sanborn_batch, "resolve_tile", return_value=(1, "https://example.invalid/scan.jp2")), \
+                mock.patch.object(sanborn_batch, "url_exists", return_value=(True, len(content))), \
+                mock.patch.object(sanborn_batch, "download", side_effect=lambda *a, **k: scan.write_bytes(content)), \
+                mock.patch.object(sanborn_batch, "image_info", side_effect=error), \
+                mock.patch("builtins.print"):
+            with sanborn_batch.connect(self.database) as db:
+                queue(db, tile)
+                with self.assertRaises(type(error)):
+                    sanborn_batch.prepare_one(db, tile)
+        return scan, sorted(p.name for p in downloads.iterdir())
+
+    def test_a_map_tool_fault_leaves_a_good_scan_in_place(self):
+        good = sanborn_batch.JP2_SIGNATURE + b"rest of a real scan"
+        for error in (FileNotFoundError("gdalinfo"), RuntimeError("gdalinfo crashed"),
+                      sanborn_batch.NotJpeg2000("unfamiliar driver")):
+            with self.subTest(error=repr(error)):
+                self.database.unlink(missing_ok=True)
+                scan, names = self._prepare_with_image_info_error(154, good, error)
+                self.assertEqual(names, [scan.name])
+                self.assertEqual(scan.read_bytes(), good)
+
+    def test_a_file_that_is_not_jpeg2000_by_signature_is_quarantined(self):
+        scan, names = self._prepare_with_image_info_error(
+            155, b"<html>rate limited</html>", sanborn_batch.NotJpeg2000("PNG"))
+        self.assertFalse(scan.exists())
+        self.assertEqual(len(names), 1)
+        self.assertIn(".invalid-", names[0])
+
+    def test_image_info_accepts_any_jp2_gdal_driver(self):
+        for driver, accepted in (("JP2ECW", True), ("JP2MrSID", True), ("JPEG2000", True), ("PNG", False)):
+            with self.subTest(driver=driver):
+                result = mock.Mock(stdout=json.dumps({"driverShortName": driver, "size": [10, 20]}))
+                with mock.patch.object(sanborn_batch, "require_program", return_value="gdalinfo"), \
+                        mock.patch.object(sanborn_batch.subprocess, "run", return_value=result):
+                    if accepted:
+                        self.assertEqual(sanborn_batch.image_info(Path("x.jp2")), (10, 20))
+                    else:
+                        with self.assertRaises(sanborn_batch.NotJpeg2000):
+                            sanborn_batch.image_info(Path("x.jp2"))
+
     def test_interrupted_downloading_and_proposing_are_recovered_explicitly(self):
         partial = self.folder / "tile-154.jp2.part"
         partial.write_bytes(b"resumable partial download")

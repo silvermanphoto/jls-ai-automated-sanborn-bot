@@ -836,6 +836,13 @@ def build_plan(
         "expected_raster_crs": active.crs,
         "index_layer": active.index_layer_name,
         "index_layer_source": str(active.index_layer_source),
+        # The master may draw the index through an eight-level viewing copy
+        # (LOD Viewing Copies .../Full resolution with eight LOD levels.vrt).
+        "index_viewing_copy": {
+            "suffix": ".vrt",
+            "verification_file": "Verification.json",
+            "original_field": "original_source",
+        },
         "group": active.group_name,
         # Top to bottom as in the finished master: NORTHWEST, NORTHEAST,
         # SOUTHWEST, SOUTHEAST, which is printed-number order.
@@ -993,6 +1000,24 @@ def _sanborn_is_helper_layer(layer, name=None):
     )
 
 
+def _sanborn_is_index_viewing_copy(source):
+    """A viewing copy of the recorded index TIFF: a .vrt whose folder holds a
+    Verification.json naming that TIFF as its original_source."""
+    rule = PLAN.get("index_viewing_copy") or {}
+    if not rule or not source.lower().endswith(rule["suffix"]):
+        return False
+    verification = os.path.join(os.path.dirname(source), rule["verification_file"])
+    try:
+        with open(verification, encoding="utf-8") as handle:
+            record = json.load(handle)
+        original = record[rule["original_field"]]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    if not isinstance(original, str):
+        return False
+    return _sanborn_canonical(original) == _sanborn_canonical(PLAN["index_layer_source"])
+
+
 def _sanborn_exact_index(root):
     matches = [
         node
@@ -1011,7 +1036,8 @@ def _sanborn_exact_index(root):
     layer = node.layer()
     if not isinstance(layer, QgsRasterLayer) or not layer.isValid():
         _sanborn_fail("the exact index layer is not a valid raster")
-    if _sanborn_layer_source(layer) != _sanborn_canonical(PLAN["index_layer_source"]):
+    source = _sanborn_layer_source(layer)
+    if source != _sanborn_canonical(PLAN["index_layer_source"]) and not _sanborn_is_index_viewing_copy(source):
         _sanborn_fail("the exact index layer points to an unexpected raster source")
     if layer.crs().authid().upper() != PLAN["expected_raster_crs"]:
         _sanborn_fail("the exact index layer is not in required EPSG:3857")
