@@ -1,6 +1,6 @@
 # CLAUDE.md — Local Sanborn Batch Engine
 
-> Open findings from the 2026-09 code review: ~/.claude/overseer/reviews/2026-09/jls-ai-automated-sanborn-bot.md and ~/.claude/overseer/reviews/2026-09/sanborn-comparison.md. Mention them to Joel at the start of each session; delete this line once none are open.
+> Open review findings: ~/.claude/overseer/reviews/2026-09/jls-ai-automated-sanborn-bot.md; ~/.claude/overseer/reviews/2026-09/sanborn-comparison.md; ~/.claude/overseer/reviews/2026-12/jls-ai-automated-sanborn-bot.md. Read this when the task touches the code they cover, or when Joel asks what is open. Do not raise them otherwise. Delete this line once none are open.
 
 Use the local-first version 1.33 workflow. Read `AGENTS.md` for standing safety rules, `LOCAL BATCH ENGINE.md` for commands, and `AI AUTOMATED SANBORN BOT - MASTER INSTRUCTIONS.md` for the full evidence policy. Keep explanations in plain English, lead with the result, and make only the change asked for.
 
@@ -190,5 +190,3 @@ Full account, rationale and commands: `ATLAS FINISHING.md`. The rules that must 
 - Joel's precision override for tiles 77, 174 and 178 is recorded in `sanborn_placement_policy.py` and waives only the 15 m test.
 - `approve` requires `--approved-by`. A Library of Congress human check or rate limit stops the run (exit 75) without failing the remaining sheets. A download with no reported length must end with the JPEG 2000 end marker. `finish` refuses a raster with no ledger unless `--set-aside-unledgered-raster` is given. The wrong-neighborhood check runs when a packet is built. Rebuilding the tile-location index keeps the previous seed file and leaves an unchanged one untouched. A second master backup on one day keeps the first. Contact sheets use Futura, then Gill Sans.
 - Removed: the dead three-point helpers and the one-time `migrate-to-recipes` command. Editing `sanborn_review.py` changed the code hash locked into review packets, so any open, unfinished packet must be rebuilt; finished results are unaffected.
-
-> Open findings from the 2026-12 code review: ~/.claude/overseer/reviews/2026-12/jls-ai-automated-sanborn-bot.md. Mention them to Joel at the start of each session; delete this line once none are open.
