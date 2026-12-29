@@ -54,7 +54,7 @@ The map-coordinate form is:
 
 Both `--reviewer` and `--note` are required and must be nonblank. The note should say what was inspected and why the manual position is trustworthy. The wrapper defaults to a 250-meter tolerance; a smaller positive `--tolerance` is allowed, but a value above 250 meters is rejected.
 
-The shared OCR index at `batch/index/tile-location-seeds.json` remains unchanged. The reviewed result is an atomic, per-tile record beside it, normally `batch/index/tile-location-seeds-manual-overrides/tile-0154.json`, including the original OCR evidence and the visual decision. If a manual record already exists, add `--replace-existing` to supersede it deliberately and retain the prior decision in its history. If one unique high-confidence OCR seed exists but is visibly wrong, add `--override-high-confidence`; this flag is not a convenience switch and must follow visual confirmation. Use both flags when replacing a manual decision whose underlying OCR seed was high-confidence.
+The shared OCR index at `batch/index/tile-location-seeds.json` remains unchanged. The reviewed result is an atomic, per-tile record beside it, normally `batch/index/tile-location-seeds-manual-overrides/tile-0154.json`, including the original OCR evidence and the visual decision. If a manual record already exists, add `--replace-existing` to supersede it deliberately and retain the prior decision in its history. If one unique high-confidence OCR seed exists but is visibly wrong, add `--override-high-confidence` (also needed for a tile whose lookup says `recheck-required`, a known misreading); this flag is not a convenience switch and must follow visual confirmation. Use both flags when replacing a manual decision whose underlying OCR seed was high-confidence.
 
 The wrapper refuses to change a seed after a packet is awaiting approval, approved, or verified. Reopen that tile to `review-ready` or `queued` as appropriate, then confirm the seed and rebuild the proposal and packet. When a seed changes while a proposal exists, the proposal becomes stale; rerun:
 
@@ -277,6 +277,13 @@ A verified tile can be reopened deliberately in three ways:
 Only a previously verified tile may reopen directly to `approved`, and its existing packet must still pass approval verification. The earlier destinations deliberately return the tile to more work and clear locked review evidence where appropriate.
 
 When a verified tile returns to `review-ready` or `queued`, its fixed-name GeoTIFF, ledger, schema-3 manifest, and packet evidence are first copied into a checked relocation-aware archive. A hash-bound retirement record makes removal crash-safe. A resumed retirement may restore only the exact unfinished attempt with the same original paths and checksums; an unrelated older archive is never used as a substitute. If the current set is missing or incomplete without that exact record, reopening stops for inspection.
+
+After that inspection, a verified or approved tile whose finished map or evidence can no longer be verified is released with:
+
+    python3 tools/sanborn_batch.py reopen 154 --to review-ready --set-aside-unverifiable \
+      --note "The finished map moved into the atlas; refit from the scan"
+
+Whatever remains of the GeoTIFF, ledger, manifest, and packet is copied into `batch/archive/tile-0154/` with checksums and the reason it was refused, marked unverified. The option never leads to `approved`.
 
 `batch/sanborn_batch.sqlite3` is the source of truth. It stores each legal state, attempt, failure stage, proposal evidence, corrections, rejections, seed provenance, review directory, and final output path. Keep the database, `.points` files, selection records, approvals, ledgers, and QGIS manifests. Previews and OCR can be rebuilt.
 

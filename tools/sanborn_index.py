@@ -44,6 +44,18 @@ MAX_MANUAL_SEED_DISTANCE = 250.0
 # 2026-10-29 version Joel kept at the recorded path).  Seeds are always EPSG:3857.
 INDEX_RASTER_CRSES = frozenset({"EPSG:3857", "EPSG:4326"})
 WEB_MERCATOR_RADIUS = 6378137.0
+# Sheets the computer placed in the wrong part of town on the 2026-10-29 index raster
+# (the key is its SHA-256): a clipped number such as 166 read as 66, or a street such
+# as "15 TH". Their readings stay in the seed record, but no location is taken from it
+# until someone confirms that sheet (SBOT-204).
+MISREAD_TILES = {
+    "247a62860c660159f161b9faa9a8fe52c624a3f84304802fb7509e35ef60148b": frozenset(
+        {1, 12, 15, 16, 21, 22, 25, 30, 32, 50, 52, 65, 66, 74, 85, 86, 92, 152, 216, 250}
+    ),
+}
+# 15TH, 15 TH, 1ST, 2ND, 3RD: a numbered street, not a sheet number. "ST" after a
+# space may be the word Street beside a sheet number, so only a joined 1ST counts.
+_ORDINAL_SUFFIX = re.compile(r"\s?TH\b|(?<=1)ST\b|(?<=2)ND\b|(?<=3)RD\b", re.IGNORECASE)
 
 
 def fail(message: str) -> "NoReturn":
@@ -306,7 +318,7 @@ def digit_groups(text: str, maximum: int = 549) -> list[tuple[int, float]]:
     result = []
     for match in matches:
         number = int(match.group(1))
-        if not 1 <= number <= maximum:
+        if not 1 <= number <= maximum or _ORDINAL_SUFFIX.match(text, match.end()):
             continue
         fraction = (match.start() + match.end()) / (2 * max(1, len(text)))
         result.append((number, fraction))
@@ -426,6 +438,17 @@ def pixel_to_map(
     return raster_x, raster_y
 
 
+def misread_tiles(record: dict) -> frozenset[int]:
+    """Tiles whose own reading in this seed record is known to be wrong.
+
+    A person's confirmation has its own record, which this never applies to."""
+    if record.get("record_type") == "sanborn-manual-tile-seed-override":
+        return frozenset()
+    index = record.get("index")
+    digest = index.get("sha256") if isinstance(index, dict) else None
+    return MISREAD_TILES.get(str(digest), frozenset())
+
+
 def build_seed_record(
     metadata: dict,
     preview_size: tuple[int, int],
@@ -443,7 +466,13 @@ def build_seed_record(
         )
         runner_up = options[1]["score"] if len(options) > 1 else 0.0
         ambiguous = bool(runner_up >= 0.72 * best["score"])
-        quality = "high" if best["support"] >= 3 and not ambiguous else "review"
+        # Overlapping crops repeat one misreading (a clipped 166 read as "66x"), so
+        # agreement counts only when at least one of them read the bare number.
+        quality = (
+            "high"
+            if best["support"] >= 3 and best["exact_digit_reads"] and not ambiguous
+            else "review"
+        )
         seeds.append(
             {
                 "tile": tile,
@@ -1019,6 +1048,11 @@ def cmd_lookup(args: argparse.Namespace) -> int:
     matches = [seed for seed in record.get("seeds", []) if int(seed["tile"]) == args.tile]
     if len(matches) != 1:
         fail(f"Tile {args.tile} does not have exactly one location seed.")
+    if args.tile in misread_tiles(record):
+        fail(
+            f"Tile {args.tile}'s computer reading is known to be in the wrong part of town; "
+            "confirm its location by eye."
+        )
     print(json.dumps(matches[0], indent=2))
     return 0
 

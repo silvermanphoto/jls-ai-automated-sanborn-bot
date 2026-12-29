@@ -56,6 +56,7 @@ from sanborn_index import (
     DEFAULT_INDEX as DEFAULT_INDEX_RASTER,
     INDEX_RASTER_CRSES,
     map_to_pixel as index_map_to_pixel,
+    misread_tiles,
     pixel_to_map as index_pixel_to_map,
 )
 
@@ -544,6 +545,19 @@ def _restore_exact_interrupted_archive(
 def _mark_retirement_complete(state_path: Path) -> None:
     """Close a retirement once the queue no longer marks the tile verified."""
     record = json.loads(state_path.read_text(encoding="utf-8"))
+    if record.get("state") == "setting-aside":
+        # The queue has let go of these files; each leaves only if its copy is intact.
+        for entry in record["originals"]:
+            original, saved = Path(entry["path"]), Path(entry["copy"])
+            if not original.is_file():
+                continue
+            if sha256(original) != entry["sha256"] or sha256(saved) != entry["sha256"]:
+                fail(f"{original} changed while it was being set aside; it was left in place.")
+            original.unlink()
+        record["state"] = "set-aside"
+        record["set_aside_utc"] = utc_now()
+        _write_json_atomic(state_path, record)
+        return
     if record.get("state") != "retiring":
         return
     record["state"] = "retired"
@@ -738,13 +752,88 @@ def _archive_verified_result(row: sqlite3.Row, *, finalize: bool = True) -> list
     ]
 
 
+def _set_aside_unverifiable_result(row: sqlite3.Row, refusal: str) -> list[str]:
+    """Copy what is left of a result that can no longer be verified into the archive.
+
+    The finished map may be missing or its evidence superseded, so the copy is
+    recorded as unverified and nothing may later treat it as approved. Originals
+    stay until _mark_retirement_complete runs after the queue change is committed;
+    the review packet is copied and never removed.
+    """
+    tile = int(row["tile"])
+    output = Path(str(row["output_path"] or DOWNLOAD_DIR / output_name(tile))).expanduser().resolve()
+    candidates = [
+        output,
+        output.with_suffix(".georef.json"),
+        (BATCH_DIR / "qgis-import" / f"tile-{tile:04d}.json").resolve(),
+    ]
+    archive_root = BATCH_DIR / "archive" / f"tile-{tile:04d}"
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    archive = archive_root / stamp
+    counter = 1
+    while archive.exists():
+        archive = archive_root / f"{stamp}-{counter}"
+        counter += 1
+    archive.mkdir(parents=True, exist_ok=False)
+
+    def saved_entry(original: Path, copy: Path) -> dict[str, str]:
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(original, copy)
+        digest = sha256(copy)
+        if sha256(original) != digest:
+            fail(f"Archived copy did not verify for {original}.")
+        return {"path": str(original), "sha256": digest, "copy": str(copy.resolve())}
+
+    try:
+        originals = [
+            saved_entry(path, archive / "originals" / path.name)
+            for path in candidates
+            if path.is_file()
+        ]
+        packet: list[dict[str, str]] = []
+        review_dir = Path(str(row["review_dir"])).expanduser().resolve() if row["review_dir"] else None
+        if review_dir is not None and review_dir.is_dir():
+            packet = [
+                saved_entry(path, archive / "evidence" / "review" / path.relative_to(review_dir))
+                for path in sorted(review_dir.rglob("*"))
+                if path.is_file()
+            ]
+        state_path = archive / "retirement-state.json"
+        _write_json_atomic(
+            state_path,
+            {
+                "schema_version": 1,
+                "state": "setting-aside",
+                "verified": False,
+                "refusal": refusal,
+                "tile": tile,
+                "queue_status": str(row["status"]),
+                "created_utc": utc_now(),
+                "missing": [str(path) for path in candidates if not path.is_file()],
+                "originals": originals,
+                "evidence_copies": packet,
+            },
+        )
+    except Exception:
+        shutil.rmtree(archive)
+        if not any(archive_root.iterdir()):
+            archive_root.rmdir()
+        raise
+    return [str(state_path)]
+
+
 def reopen_tile(
     db: sqlite3.Connection,
     tile: int,
     destination: str,
     note: str,
+    *,
+    set_aside_unverifiable: bool = False,
 ) -> list[Path]:
     """Explicitly release a stopped item after somebody has inspected it.
+
+    set_aside_unverifiable releases a verified or approved tile whose result no
+    longer passes the archive check, keeping what remains marked as unverified.
 
     Returns retirement records to close with _mark_retirement_complete once the
     caller has committed this change.
@@ -757,6 +846,13 @@ def reopen_tile(
         fail(f"Tile {tile} in status {current} cannot be reopened.")
     if destination not in {"queued", "review-ready", "approved"}:
         fail("A reopened tile must return to queued, review-ready, or approved.")
+    if set_aside_unverifiable and (
+        destination == "approved" or current not in {"verified", "approved"}
+    ):
+        fail(
+            "--set-aside-unverifiable only returns a verified or approved tile to queued "
+            "or review-ready."
+        )
     if destination == "approved":
         if current != "verified":
             fail("Only a previously verified tile can be reopened directly to approved.")
@@ -765,6 +861,7 @@ def reopen_tile(
         try:
             review, _ = require_approval(Path(str(row["review_dir"])))
             require_current_placement_evidence(tile, review)
+            _require_fresh_stored_seed(row)
         except (RuntimeError, ValueError) as exc:
             fail(f"Cannot reuse this approval: {exc} Reopen to review-ready and rebuild "
                  "the packet; an engine or toolchain change requires fresh approval.")
@@ -781,10 +878,25 @@ def reopen_tile(
     archived: list[str] = []
     pending: list[Path] = []
     if current == "verified" and destination in {"queued", "review-ready"}:
-        result = _archive_verified_result(row, finalize=False)
-        if result:
-            archived = result[:-1]
-            pending.append(Path(result[-1]))
+        try:
+            result = _archive_verified_result(row, finalize=False)
+        except (RuntimeError, ValueError, KeyError) as exc:
+            if not set_aside_unverifiable:
+                fail(
+                    f"{exc} If this result can no longer be verified, reopen it with "
+                    "--set-aside-unverifiable; what remains is archived and marked unverified."
+                )
+            archived = _set_aside_unverifiable_result(row, str(exc))
+            pending.append(Path(archived[0]))
+        else:
+            if result:
+                archived = result[:-1]
+                pending.append(Path(result[-1]))
+    elif set_aside_unverifiable:
+        archived = _set_aside_unverifiable_result(
+            row, "Tile status was approved; its finished result was not verified."
+        )
+        pending.append(Path(archived[0]))
     update_tile(
         db,
         tile,
@@ -803,7 +915,8 @@ def reopen_tile(
         ),
         output_path=(
             None
-            if current == "verified" and destination in {"queued", "review-ready"}
+            if (current == "verified" or set_aside_unverifiable)
+            and destination in {"queued", "review-ready"}
             else row["output_path"]
         ),
         # A rejected proposal must be rebuilt even when its data files did not
@@ -1677,6 +1790,18 @@ def tile_seed_context(index_json: Path, tile: int, *, missing_ok: bool = True) -
         seed for seed in record.get("seeds", [])
         if int(seed.get("tile", -1)) == tile
     ]
+    if tile in misread_tiles(record):
+        return {
+            "status": "recheck-required",
+            "tile": tile,
+            "review_required": True,
+            "reason": (
+                "The computer read this number in the wrong part of the index. Confirm the "
+                "sheet's location with confirm-seed before using it."
+            ),
+            "alternatives": matches,
+            "provenance": provenance,
+        }
     if not matches:
         return {
             "status": "missing-seed",
@@ -2677,7 +2802,13 @@ def cmd_reopen(args: argparse.Namespace) -> int:
     if not note:
         fail("Explain what was inspected or changed before reopening this tile.")
     with connect(args.database) as db:
-        pending = reopen_tile(db, args.tile, args.to, note)
+        pending = reopen_tile(
+            db,
+            args.tile,
+            args.to,
+            note,
+            set_aside_unverifiable=args.set_aside_unverifiable,
+        )
         db.commit()
     for state_path in pending:
         _mark_retirement_complete(state_path)
@@ -3530,6 +3661,14 @@ def parse_args() -> argparse.Namespace:
         "--to", choices=("queued", "review-ready", "approved"), default="queued"
     )
     reopen.add_argument("--note", required=True)
+    reopen.add_argument(
+        "--set-aside-unverifiable",
+        action="store_true",
+        help=(
+            "Release a verified or approved tile whose finished map or evidence no longer "
+            "passes the archive check; what remains is archived and marked unverified"
+        ),
+    )
     reopen.set_defaults(function=cmd_reopen)
     review_proposal = sub.add_parser(
         "review-proposal",

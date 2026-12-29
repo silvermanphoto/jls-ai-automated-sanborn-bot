@@ -2,7 +2,7 @@
 
 > Open review findings: ~/.claude/overseer/reviews/2026-09/jls-ai-automated-sanborn-bot.md; ~/.claude/overseer/reviews/2026-09/sanborn-comparison.md; ~/.claude/overseer/reviews/2026-12/jls-ai-automated-sanborn-bot.md. Read this when the task touches the code they cover, or when Joel asks what is open. Do not raise them otherwise. Delete this line once none are open.
 
-Use the local-first version 1.34 workflow. Read `AGENTS.md` for standing safety rules, `LOCAL BATCH ENGINE.md` for commands, and `AI AUTOMATED SANBORN BOT - MASTER INSTRUCTIONS.md` for the full evidence policy. Keep explanations in plain English, lead with the result, and make only the change asked for.
+Use the local-first version 1.35 workflow. Read `AGENTS.md` for standing safety rules, `LOCAL BATCH ENGINE.md` for commands, and `AI AUTOMATED SANBORN BOT - MASTER INSTRUCTIONS.md` for the full evidence policy. Keep explanations in plain English, lead with the result, and make only the change asked for.
 
 ## Sheet fitting — hard rule
 
@@ -69,7 +69,7 @@ Reviewer and note are mandatory. `--replace-existing` deliberately supersedes an
 - Every completed raster uses opacity 1.0, Brightness 0, Gamma 1.0, Contrast 0 (no channel stretch), and alpha band 4; since 2026-09-29 Joel's colour work is baked into the files, not applied as layer styling. Generated QGIS code must perform duplicate preflight and rollback and must contain no project-save call.
 - Earlier live Tile 236 evidence used an equivalent hash-bound plan, not a live schema-3 manifest. The present schema-3 revision was exercised in the installed QGIS 3.42.1 runtime with the real index and synthetic tiles; the unavailable QGIS MCP connection prevented a current run against Joel's open protected project. Keep those claims separate.
 
-Version 1.34 passes all 271 engine tests under the python.org Python 3.12 (`/usr/local/bin/python3.12 -m unittest discover -s tests`) with QGIS's GDAL appended to PATH, including real warping, embedded-provenance resume checks and a real read of a paper recipe through QGIS's GDAL. When using QGIS GDAL, set PROJ_LIB and PROJ_DATA to its Contents/Resources/proj folder and GDAL_DATA to Contents/Resources/gdal.
+Version 1.35 passes all 274 engine tests under the python.org Python 3.12 (`/usr/local/bin/python3.12 -m unittest discover -s tests`) with QGIS's GDAL appended to PATH, including real warping, embedded-provenance resume checks and a real read of a paper recipe through QGIS's GDAL. When using QGIS GDAL, set PROJ_LIB and PROJ_DATA to its Contents/Resources/proj folder and GDAL_DATA to Contents/Resources/gdal.
 
 
 2026-09-25 review integrity (1.18): Completed rasters validate against their frozen evidence, preserving their original renderer and software provenance. New approvals and warps still require current inputs and software. Archive validation may preserve withdrawn results but must never authorize their import. Sheets 486, 487, 493 and 494 require a fresh original-1958-topo packet with at least three independent checks before approval, finishing or import. Reopening retires active queue links while retaining historical evidence; failed archives restore originals and remove partial copies only after verified recovery.
@@ -168,6 +168,13 @@ Full account, rationale and commands: `ATLAS FINISHING.md`. The rules that must 
 - The white backing fills gaps enclosed by the atlas under 1,000 m2 (Joel, 2026-10-03); larger unmapped areas (Oakland Cemetery, rail yards) stay open and show the basemap. Set by `FILL_M2` in `_local/claude/bake/trace_backing.py`. The same backing layer sits under the sheets in the Sheets view (theme "Sheets" only); gaps in a view are judged with insets off there.
 - A hole whose rim labels all name one sheet means that sheet is misplaced (Tile 353, 2026-09-30). Rough seeds ("mean of neighbours") need checking.
 - Restart QGIS after changing the paper module; reloading it in place crashes QGIS. QGIS opens on downtown Atlanta via its `startup.py`.
+
+## Version 1.35 — wrong index locations and stuck verified sheets (deep review of 2026-12-29, SBOT-204, 207)
+
+- The computer read 20 sheet numbers in the wrong part of the 29 October index (1, 12, 15, 16, 21, 22, 25, 30, 32, 50, 52, 65, 66, 74, 85, 86, 92, 152, 216, 250; `MISREAD_TILES` in `sanborn_index.py`). Each now returns `recheck-required` with no coordinates until `confirm-seed N --override-high-confidence` records its place.
+- Still to do, one sheet at a time and by eye: the re-check manifest `batch/index/index-recheck-20261215T183040Z.json` holds a correct earlier location for 1, 16, 22, 25, 32, 50, 52, 65, 66 and 85; the other ten need a fresh look on the engine's preview. Sheets 16, 22, 30 and 32 are verified in the queue, so reopen them first. Never restore all 174 earlier confirmations in bulk: at least 30 are more than 250 m off.
+- In future index builds a location is high only when at least one crop read the bare number, and numbered streets such as "15 TH" are skipped. The seed record on disk was not rebuilt.
+- `reopen N --to review-ready --set-aside-unverifiable` (or `queued`) releases a verified or approved sheet whose finished map or evidence no longer passes the archive check, as with the 46 verified before December. What remains is copied to `batch/archive/tile-NNNN/`, recorded as `"verified": false` with the refusal, and never leads to approved. `reopen --to approved` also checks the stored location first.
 
 ## Version 1.34 — index viewing copy (deep review of 2026-12-29, SBOT-203)
 

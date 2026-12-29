@@ -3,6 +3,7 @@
 import argparse
 from copy import deepcopy
 import json
+import shutil
 from pathlib import Path
 import sqlite3
 import sys
@@ -17,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
 import sanborn_batch
+import sanborn_index  # noqa: E402
 import sanborn_controls
 from sanborn_collections import STANDARD_STYLE
 
@@ -790,7 +792,7 @@ class BatchSafetyTests(unittest.TestCase):
                 sanborn_batch,
                 "require_approval",
                 return_value=({"approval_token": "review-token"}, {"approved": True}),
-            ) as approval_check:
+            ) as approval_check, mock.patch.object(sanborn_batch, "_require_fresh_stored_seed"):
                 sanborn_batch.reopen_tile(
                     db,
                     154,
@@ -812,6 +814,74 @@ class BatchSafetyTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "Reopen to review-ready.*fresh approval"):
                     sanborn_batch.reopen_tile(db, 154, "approved", "Check old result")
             self.assertEqual(db.execute("SELECT status FROM tiles WHERE tile=154").fetchone()["status"], "verified")
+
+    def test_known_misread_tile_gets_no_location_until_confirmed(self):
+        index = self._make_seed_index(50)
+        raster = json.loads(index.read_text(encoding="utf-8"))["index"]["sha256"]
+        self.assertEqual(sanborn_batch.tile_seed_context(index, 50)["status"], "selected")
+        with mock.patch.dict(sanborn_index.MISREAD_TILES, {raster: frozenset({50})}):
+            context = sanborn_batch.tile_seed_context(index, 50)
+        self.assertEqual((context["status"], context["review_required"]), ("recheck-required", True))
+        self.assertNotIn("map_x", context)
+        self.assertEqual(len(context["alternatives"]), 1)
+
+    def test_reopen_to_approved_checks_the_stored_location_first(self):
+        with sanborn_batch.connect(self.database) as db:
+            queue(db, 154, "verified", review_dir=str(self.folder / "review"), points_path="old.points")
+            with mock.patch.object(sanborn_batch, "require_approval", return_value=({}, {})):
+                with self.assertRaisesRegex(RuntimeError, "index-seed evidence"):
+                    sanborn_batch.reopen_tile(db, 154, "approved", "Check old result")
+            self.assertEqual(db.execute("SELECT status FROM tiles WHERE tile=154").fetchone()["status"], "verified")
+
+    def test_unverifiable_result_is_released_only_when_asked_and_kept_unverified(self):
+        for status in ("verified", "approved"):
+            with self.subTest(status=status):
+                batch_dir, output, ledger, manifest = self._minimal_archive_fixture()
+                output.unlink()   # the finished map has moved away
+                review_dir = self.folder / "review"
+                review_dir.mkdir(exist_ok=True)
+                (review_dir / "approval.json").write_bytes(b"approval")
+                expected = {path: path.read_bytes() for path in (ledger, manifest)}
+                with sanborn_batch.connect(self.database) as db:
+                    db.execute("DELETE FROM tiles WHERE tile=196")
+                    queue(db, 196, status, output_path=str(output), review_dir=str(review_dir))
+                    db.commit()
+                with mock.patch.object(sanborn_batch, "BATCH_DIR", batch_dir):
+                    if status == "verified":
+                        with sanborn_batch.connect(self.database) as db:
+                            with self.assertRaisesRegex(RuntimeError, "--set-aside-unverifiable"):
+                                sanborn_batch.reopen_tile(db, 196, "queued", "Refit")
+                    with sanborn_batch.connect(self.database) as db:
+                        with self.assertRaisesRegex(RuntimeError, "only returns"):
+                            sanborn_batch.reopen_tile(
+                                db, 196, "approved", "Refit", set_aside_unverifiable=True)
+                    # Stopped before the queue change is committed: nothing is removed.
+                    db = sanborn_batch.connect(self.database)
+                    sanborn_batch.reopen_tile(db, 196, "queued", "Refit", set_aside_unverifiable=True)
+                    db.rollback()
+                    db.close()
+                    self.assertEqual({path: path.read_bytes() for path in expected}, expected)
+
+                    args = argparse.Namespace(database=self.database, tile=196, to="queued",
+                                              note="Refit", set_aside_unverifiable=True)
+                    self.assertEqual(sanborn_batch.cmd_reopen(args), 0)
+                with sanborn_batch.connect(self.database) as db:
+                    row = db.execute("SELECT * FROM tiles WHERE tile=196").fetchone()
+                self.assertEqual((row["status"], row["output_path"], row["review_dir"]), ("queued", None, None))
+                self.assertFalse(ledger.exists() or manifest.exists())
+                self.assertTrue((review_dir / "approval.json").is_file())
+                records = [
+                    json.loads(path.read_text(encoding="utf-8"))
+                    for path in (batch_dir / "archive" / "tile-0196").glob("*/retirement-state.json")
+                ]
+                kept = [record for record in records if record["state"] == "set-aside"][-1]
+                self.assertIs(kept["verified"], False)
+                self.assertTrue(kept["refusal"])
+                self.assertEqual(kept["missing"], [str(output.resolve())])
+                self.assertEqual(
+                    {Path(entry["copy"]).read_bytes() for entry in kept["originals"]}, set(expected.values()))
+                self.assertEqual(len(kept["evidence_copies"]), 1)
+                shutil.rmtree(batch_dir)
 
     def test_reopen_clears_locked_links_but_keeps_historical_packet_files(self):
         source, spatial, points = [self.folder / name for name in ("source.jp2", "ocr.json", "controls.points")]
@@ -980,7 +1050,8 @@ class BatchSafetyTests(unittest.TestCase):
             state = json.loads(pending[0].read_text(encoding="utf-8"))
             self.assertEqual(state["state"], "retiring")
 
-            args = argparse.Namespace(database=self.database, tile=196, to="queued", note="Retry")
+            args = argparse.Namespace(database=self.database, tile=196, to="queued", note="Retry",
+                                      set_aside_unverifiable=False)
             self.assertEqual(sanborn_batch.cmd_reopen(args), 0)
 
         with sanborn_batch.connect(self.database) as db:

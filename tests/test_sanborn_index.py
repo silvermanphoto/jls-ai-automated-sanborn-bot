@@ -31,6 +31,10 @@ class SanbornIndexTests(unittest.TestCase):
         self.assertEqual([number for number, _ in groups], [349, 350])
         self.assertLess(groups[0][1], groups[1][1])
         self.assertEqual(digit_groups("1911"), [])
+        for street in ("15 TH", "15TH", "1st", "22ND", "3RD"):
+            self.assertEqual(digit_groups(street), [], street)
+        for text, number in (("451 ST", 451), ("152 THE PRADO", 152), ("22L", 22)):
+            self.assertEqual([found for found, _ in digit_groups(text)], [number], text)
         self.assertEqual([number for number, _ in digit_groups("·154")], [154])
 
     def test_vision_bottom_left_coordinates_become_preview_top_left(self):
@@ -74,6 +78,7 @@ class SanbornIndexTests(unittest.TestCase):
                     "preview_x": 500,
                     "preview_y": 250,
                     "support": 3,
+                    "exact_digit_reads": 1,
                     "mean_confidence": 1.0,
                     "score": 12.0,
                 }
@@ -83,6 +88,8 @@ class SanbornIndexTests(unittest.TestCase):
         self.assertEqual(seed["tile"], 154)
         self.assertEqual((seed["map_x"], seed["map_y"]), (3000, 500))
         self.assertEqual(seed["quality"], "high")
+        clusters[154][0]["exact_digit_reads"] = 0   # three crops agree on a clipped number
+        self.assertEqual(build_seed_record(metadata, (1000, 500), clusters)[0]["quality"], "review")
 
     def test_index_build_records_stable_raster_and_preview_hashes(self):
         with tempfile.TemporaryDirectory() as temporary:
