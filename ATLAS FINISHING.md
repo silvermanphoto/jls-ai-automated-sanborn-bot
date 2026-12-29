@@ -9,6 +9,16 @@ folder is git-ignored); everything else named here is tracked.
 - **Similarity fit only** (Joel's hard rule, 2026-09-28): rotation + uniform scale + shift, least squares over every
   measured point. Never a three-point affine; it turns measuring error into skew. A sheet passes at 3+ points,
   leave-one-out error 15 m or less, and 0.035-0.075 m per source pixel. Reference: `_local/claude/ladder/simfit.py`.
+- **Tiles 2 and 34 are upside down in the finished files** (found 2026-12-29, SBOT-201). A QGIS control file stores the
+  image row as a negative number; `simfit.py` read it without flipping the sign, so `resim.py` fitted a mirror image
+  of the engine's points (errors of 366 m and 471 m) and placed the result anyway. Fixed 2026-12-29: the sign is
+  flipped, and `resim.py` leaves a sheet alone when its best fit is over 15 m unless it is on Joel's precision list
+  (`test_simfit.py` checks both). The finished files, viewing copies, tile pyramid and master still hold the wrong
+  placement. `stage_sheets_2_34.py NEW_FOLDER` (same folder, QGIS's Python) builds both from their scans at the public
+  Atlas's placement, with corrected control files and `placements.json` entries; every corner lands within 5 m of the
+  engine's approved fit. Swap them in together with the Atlas's other corrected sheets, never over the current baked
+  files: the Atlas reads those by pixel. Then update `placements.json`, the two `_ladder.points` files, the viewing
+  copies, sheet index and tile pyramid as for any refit.
 - **Aesthetic gate** (2026-09-28): Tile 1 at 5 m error was "flawless". Judge gross failures only; do not chase metres.
 - **Joel is the expert.** When a sheet resists, ask him to pin it (SANBORN PINS layer) or give an A/B hint (point A on
   the sheet belongs at point B). Every A/B hint: shift the sheet, then refine with a Fable Max run.
@@ -304,7 +314,7 @@ own waste cut slices through both, and the far-zoom Darken blend overlays them. 
 - **Speed:** the merged layer draws the city in under a second; with Google Satellite switched on the same view took
   14-68 s, all of it tile downloads. When QGIS feels slow, check the web basemaps first.
 - **Open gaps (2026-09-30, from `fp_mask` of the merged layer, ground m²):** 185,000 at -9392270, 3995086 (Oakland
-  Cemetery, never mapped); 70,000 at -9396081, 3997402; 64,000 at -9395065, 3997442; 50,000 at -9394958, 3996094;
+  Cemetery, never mapped); 70,000 at -9396081, 3997402 (Tile 34's own place, section 1); 64,000 at -9395065, 3997442; 50,000 at -9394958, 3996094;
   41,000 at -9396828, 3993479; 12,000 at -9393079, 3996361; 10,000 at -9395094, 3998246; 10,000 at -9396462,
   3993750; 8,000 at -9395504, 3998010. Check each the way 353 was checked (render, read the rim labels).
 - **Tiles 32 and 174** were baked and archived but missing from QGIS; the previous summary counted 393 sheets and
