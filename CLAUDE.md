@@ -2,7 +2,7 @@
 
 > Open review findings: ~/.claude/overseer/reviews/2026-09/jls-ai-automated-sanborn-bot.md; ~/.claude/overseer/reviews/2026-09/sanborn-comparison.md; ~/.claude/overseer/reviews/2026-12/jls-ai-automated-sanborn-bot.md. Read this when the task touches the code they cover, or when Joel asks what is open. Do not raise them otherwise. Delete this line once none are open.
 
-Use the local-first version 1.33 workflow. Read `AGENTS.md` for standing safety rules, `LOCAL BATCH ENGINE.md` for commands, and `AI AUTOMATED SANBORN BOT - MASTER INSTRUCTIONS.md` for the full evidence policy. Keep explanations in plain English, lead with the result, and make only the change asked for.
+Use the local-first version 1.34 workflow. Read `AGENTS.md` for standing safety rules, `LOCAL BATCH ENGINE.md` for commands, and `AI AUTOMATED SANBORN BOT - MASTER INSTRUCTIONS.md` for the full evidence policy. Keep explanations in plain English, lead with the result, and make only the change asked for.
 
 ## Sheet fitting — hard rule
 
@@ -69,7 +69,7 @@ Reviewer and note are mandatory. `--replace-existing` deliberately supersedes an
 - Every completed raster uses opacity 1.0, Brightness 0, Gamma 1.0, Contrast 0 (no channel stretch), and alpha band 4; since 2026-09-29 Joel's colour work is baked into the files, not applied as layer styling. Generated QGIS code must perform duplicate preflight and rollback and must contain no project-save call.
 - Earlier live Tile 236 evidence used an equivalent hash-bound plan, not a live schema-3 manifest. The present schema-3 revision was exercised in the installed QGIS 3.42.1 runtime with the real index and synthetic tiles; the unavailable QGIS MCP connection prevented a current run against Joel's open protected project. Keep those claims separate.
 
-Version 1.33 passes all 270 engine tests under the python.org Python 3.12 (`/usr/local/bin/python3.12 -m unittest discover -s tests`) with QGIS's GDAL appended to PATH, including real warping, embedded-provenance resume checks and a real read of a paper recipe through QGIS's GDAL. When using QGIS GDAL, set PROJ_LIB and PROJ_DATA to its Contents/Resources/proj folder and GDAL_DATA to Contents/Resources/gdal.
+Version 1.34 passes all 271 engine tests under the python.org Python 3.12 (`/usr/local/bin/python3.12 -m unittest discover -s tests`) with QGIS's GDAL appended to PATH, including real warping, embedded-provenance resume checks and a real read of a paper recipe through QGIS's GDAL. When using QGIS GDAL, set PROJ_LIB and PROJ_DATA to its Contents/Resources/proj folder and GDAL_DATA to Contents/Resources/gdal.
 
 
 2026-09-25 review integrity (1.18): Completed rasters validate against their frozen evidence, preserving their original renderer and software provenance. New approvals and warps still require current inputs and software. Archive validation may preserve withdrawn results but must never authorize their import. Sheets 486, 487, 493 and 494 require a fresh original-1958-topo packet with at least three independent checks before approval, finishing or import. Reopening retires active queue links while retaining historical evidence; failed archives restore originals and remove partial copies only after verified recovery.
@@ -169,9 +169,14 @@ Full account, rationale and commands: `ATLAS FINISHING.md`. The rules that must 
 - A hole whose rim labels all name one sheet means that sheet is misplaced (Tile 353, 2026-09-30). Rough seeds ("mean of neighbours") need checking.
 - Restart QGIS after changing the paper module; reloading it in place crashes QGIS. QGIS opens on downtown Atlanta via its `startup.py`.
 
+## Version 1.34 — index viewing copy (deep review of 2026-12-29, SBOT-203)
+
+- The importer compares the index viewing copy's recorded `original_sha256` with the live index TIFF and refuses a copy built from an earlier version, which would draw the old size and position.
+- The master's 1911 index and 1973 Map of Atlanta viewing copies were rebuilt on 2026-12-29 from their live files (the index warped to EPSG:3857 inside its viewing-copy folder; the TIFF itself is in degrees, so the importer refuses the layer pointed straight at it). The layer names, folders and file names are unchanged, and the old copies are in the Trash. After replacing any map file the master draws through a viewing copy, rebuild the copy with `_local/claude/bake/rebuild_viewing_copy.py`.
+
 ## Version 1.33 — December 2026 review, Medium findings (SBOT-102, 103, 104)
 
-- The importer accepts the master's index layer drawing from a viewing copy: a `.vrt` whose folder's `Verification.json` names the recorded index TIFF as `original_source`. Name, root level, valid raster and EPSG:3857 checks are unchanged. Open point: that viewing copy was built on 2026-10-04 from the July index (SHA-256 beginning af98b5ea), so it probably draws the 29 October file at the old size and position; rebuild it or point the layer at the TIFF.
+- The importer accepts the master's index layer drawing from a viewing copy: a `.vrt` whose folder's `Verification.json` names the recorded index TIFF as `original_source`. Name, root level, valid raster and EPSG:3857 checks are unchanged. The copy must also have been built from the index file as it is now (1.34 below).
 - `prepare_one` sets a scan aside as "invalid" only when gdalinfo reads it as another format and the file lacks the JPEG 2000 signature. A missing or crashing gdalinfo fails the sheet and leaves the scan; any GDAL driver whose name starts with JP2 is accepted. The 12 byte-identical `.invalid-20260928T1718..Z.jp2` copies in `1911 SANBORN DOWNLOADS/` are Joel's to remove.
 - Notes corrected: the sheet layers read the viewing copies, the refit checklist rebuilds a sheet's viewing copy, an importer replace drops the detail levels, and the quadrant order is NORTHWEST, NORTHEAST, SOUTHWEST, SOUTHEAST.
 
@@ -180,7 +185,7 @@ Full account, rationale and commands: `ATLAS FINISHING.md`. The rules that must 
 - Joel's decision (2026-12-15): the 29 October version of the 1911 index stays at its recorded path (`Stage 1 -Orthorectified Atlanta Maps to print/1911 Sanborn Index Orthorectified_OSM_9point_finetuned_2026-07-14.tif`, WGS 84 degrees, SHA-256 beginning 247a6286) and the engine is anchored to it. The July original (hash af98b5ea) sits in `~/Desktop/FIXED GEOREFERENCED MAPS TO DELETE/`; nothing there is to be moved or removed.
 - The index tools accept an EPSG:4326 index raster and convert its pixels to EPSG:3857; seeds stay EPSG:3857. `sanborn_batch.py index-recheck` (one-time) copied the old seed record, moved the 174 manual confirmations intact to `batch/index/tile-location-seeds-manual-overrides-recheck-20261215T183040Z/`, wrote `batch/index/index-recheck-20261215T183040Z.json` (each confirmed location with its old coordinates, reviewer and note, and the 387 queue tiles bound to the old raster, 46 of them verified), and logged an `index-recheck-required` event per tile. Statuses were left as they were; finished results stay fail-closed in placement until re-checked.
 - The seed record was rebuilt from the new raster: 348 seeds, 237 high-confidence. Against the July record, matching high-confidence seeds moved a median 58.5 m (47 map units east systematically, about 34 m scatter), inside the 250 m seed tolerance.
-- To re-check a confirmed location: `confirm-seed N --map-coordinate X Y` (old coordinates in the manifest, or a fresh read) with a reviewer and note. The QGIS importer's index-layer check still expects EPSG:3857 (the layer's declared CRS; the master's index viewing copy declares it).
+- To re-check a confirmed location: `confirm-seed N --map-coordinate X Y` (old coordinates in the manifest) or `--preview-pixel` (a fresh read on the engine's preview; the master's index layer is right again since 2026-12-29) with a reviewer and note. The QGIS importer's index-layer check still expects EPSG:3857 (the layer's declared CRS; the master's index viewing copy declares it).
 
 ## Version 1.31 — November 2026 review (on main since 2026-11-10)
 

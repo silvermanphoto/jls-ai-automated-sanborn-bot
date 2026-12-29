@@ -1442,13 +1442,13 @@ class SanbornQgisPlanTests(unittest.TestCase):
         return baked.resolve()
 
     def _finished_master(self, temp, plan, *, check_only=False, dirty=False, extra_root=(),
-                         index_source="/tmp/index.tif"):
+                         index_source="/tmp/index.tif", index_tiff="/tmp/index.tif"):
         """The master as ATLAS FINISHING.md 4c and check_master.py describe it."""
         project_file = Path(temp) / "JLS Master Map File with 1911 Sanborns.qgz"
         project_file.write_bytes(b"saved master")
         plan = json.loads(json.dumps(plan))
         plan["protected_project"] = str(project_file)
-        plan["index_layer_source"] = "/tmp/index.tif"
+        plan["index_layer_source"] = index_tiff
         plan["check_only"] = check_only
         helpers = live_helper_namespace()
         helpers["PLAN"].clear()
@@ -1518,14 +1518,17 @@ class SanbornQgisPlanTests(unittest.TestCase):
             self.assertEqual(project.layers["inset-154"].source(), self.VIEWING_COPY.format(n=45, tile="154 INSET MAP"))
             self.assertEqual(project_file.stat().st_mtime_ns, mtime)
 
-    def _index_viewing_copy(self, temp, original):
+    def _index_viewing_copy(self, temp, original, built_from=b"live index"):
         folder = Path(temp) / "LOD Viewing Copies 2026-10-04" / "017_1911 Sanborn Index"
         folder.mkdir(parents=True)
         vrt = folder / "Full resolution with eight LOD levels.vrt"
         vrt.write_text("<VRTDataset/>", encoding="utf-8")
         if original is not None:
             (folder / "Verification.json").write_text(
-                json.dumps({"original_source": original}), encoding="utf-8")
+                json.dumps({
+                    "original_source": original,
+                    "original_sha256": hashlib.sha256(built_from).hexdigest(),
+                }), encoding="utf-8")
         return str(vrt)
 
     def test_index_layer_on_a_viewing_copy_of_the_recorded_index_passes_check_only(self):
@@ -1533,14 +1536,29 @@ class SanbornQgisPlanTests(unittest.TestCase):
             self._bake(154)
             plan = build_plan([write_manifest(Path(temp), 154)], check_only=True)
             self.assertEqual(plan["index_viewing_copy"]["verification_file"], "Verification.json")
-            vrt = self._index_viewing_copy(temp, "/tmp/index.tif")
+            index = Path(temp) / "index.tif"
+            index.write_bytes(b"live index")
+            vrt = self._index_viewing_copy(temp, str(index))
             helpers, project, root, _, _ = self._finished_master(
-                temp, plan, check_only=True, index_source=vrt)
+                temp, plan, check_only=True, index_source=vrt, index_tiff=str(index))
             before = self._tree(root)
             with mock.patch("builtins.print"):
                 result = helpers["prepare_sanborn_layers"]()
             self.assertEqual(result["status"], "check-only")
             self.assertEqual(self._tree(root), before)
+
+    def test_index_viewing_copy_built_from_an_earlier_index_is_refused(self):
+        with tempfile.TemporaryDirectory() as temp:
+            self._bake(154)
+            plan = build_plan([write_manifest(Path(temp), 154)], check_only=True)
+            index = Path(temp) / "index.tif"
+            index.write_bytes(b"live index")
+            vrt = self._index_viewing_copy(temp, str(index), built_from=b"July index")
+            helpers, project, root, _, _ = self._finished_master(
+                temp, plan, check_only=True, index_source=vrt, index_tiff=str(index))
+            with mock.patch("builtins.print"), self.assertRaisesRegex(
+                    RuntimeError, "built from a different version of the index raster"):
+                helpers["prepare_sanborn_layers"]()
 
     def test_index_layer_on_a_viewing_copy_of_another_file_is_refused(self):
         for original in ("/tmp/some other index.tif", None):

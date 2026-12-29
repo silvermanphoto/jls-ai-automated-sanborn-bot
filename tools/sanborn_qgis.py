@@ -842,6 +842,7 @@ def build_plan(
             "suffix": ".vrt",
             "verification_file": "Verification.json",
             "original_field": "original_source",
+            "original_sha256_field": "original_sha256",
         },
         "group": active.group_name,
         # Top to bottom as in the finished master: NORTHWEST, NORTHEAST,
@@ -1002,7 +1003,9 @@ def _sanborn_is_helper_layer(layer, name=None):
 
 def _sanborn_is_index_viewing_copy(source):
     """A viewing copy of the recorded index TIFF: a .vrt whose folder holds a
-    Verification.json naming that TIFF as its original_source."""
+    Verification.json naming that TIFF as its original_source. A copy built from
+    an earlier version of the TIFF keeps that version's size and position, so its
+    recorded SHA-256 must match the file on disk now."""
     rule = PLAN.get("index_viewing_copy") or {}
     if not rule or not source.lower().endswith(rule["suffix"]):
         return False
@@ -1015,7 +1018,17 @@ def _sanborn_is_index_viewing_copy(source):
         return False
     if not isinstance(original, str):
         return False
-    return _sanborn_canonical(original) == _sanborn_canonical(PLAN["index_layer_source"])
+    original = _sanborn_canonical(original)
+    if original != _sanborn_canonical(PLAN["index_layer_source"]):
+        return False
+    if not os.path.isfile(original):
+        _sanborn_fail("the index raster behind the viewing copy is missing: {}".format(original))
+    if record.get(rule["original_sha256_field"]) != _sanborn_sha256(original):
+        _sanborn_fail(
+            "the index layer's viewing copy was built from a different version of the "
+            "index raster; rebuild the viewing copy: {}".format(source)
+        )
+    return True
 
 
 def _sanborn_exact_index(root):
