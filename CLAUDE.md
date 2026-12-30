@@ -2,6 +2,8 @@
 
 > Open review findings: ~/.claude/overseer/reviews/2026-09/jls-ai-automated-sanborn-bot.md; ~/.claude/overseer/reviews/2026-09/sanborn-comparison.md; ~/.claude/overseer/reviews/2026-12/jls-ai-automated-sanborn-bot.md. Read this when the task touches the code they cover, or when Joel asks what is open. Do not raise them otherwise. Delete this line once none are open.
 
+> Open findings from the Opus 5.6 deep review (December 2026): ~/.claude/overseer/reviews/2026-12-opus-5-6/jls-ai-automated-sanborn-bot.md. Read this when the task touches the code they cover, or when Joel asks what is open. Do not raise them otherwise. Delete this line once none are open.
+
 Use the local-first version 1.35 workflow. Read `AGENTS.md` for standing safety rules, `LOCAL BATCH ENGINE.md` for commands, and `AI AUTOMATED SANBORN BOT - MASTER INSTRUCTIONS.md` for the full evidence policy. Keep explanations in plain English, lead with the result, and make only the change asked for.
 
 ## Sheet fitting — hard rule
