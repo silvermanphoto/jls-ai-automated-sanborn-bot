@@ -13,12 +13,11 @@ folder is git-ignored); everything else named here is tracked.
   image row as a negative number; `simfit.py` read it without flipping the sign, so `resim.py` fitted a mirror image
   of the engine's points (errors of 366 m and 471 m) and placed the result anyway. Fixed 2026-12-29: the sign is
   flipped, and `resim.py` leaves a sheet alone when its best fit is over 15 m unless it is on Joel's precision list
-  (`test_simfit.py` checks both). The finished files, viewing copies, tile pyramid and master still hold the wrong
-  placement. `stage_sheets_2_34.py NEW_FOLDER` (same folder, QGIS's Python) builds both from their scans at the public
+  (`test_simfit.py` checks both). `stage_sheets_2_34.py NEW_FOLDER` (same folder, QGIS's Python) builds both from their scans at the public
   Atlas's placement, with corrected control files and `placements.json` entries; every corner lands within 5 m of the
-  engine's approved fit. Swap them in together with the Atlas's other corrected sheets, never over the current baked
-  files: the Atlas reads those by pixel. Then update `placements.json`, the two `_ladder.points` files, the viewing
-  copies, sheet index and tile pyramid as for any refit.
+  engine's approved fit. Both were rebuilt that way
+  with the Atlas's other corrected sheets on 2027-01-01 (section 4h); the old files still hold the wrong placement,
+  because the Atlas reads those by pixel.
 - **Aesthetic gate** (2026-09-28): Tile 1 at 5 m error was "flawless". Judge gross failures only; do not chase metres.
 - **Joel is the expert.** When a sheet resists, ask him to pin it (SANBORN PINS layer) or give an A/B hint (point A on
   the sheet belongs at point B). Every A/B hint: shift the sheet, then refine with a Fable Max run.
@@ -290,6 +289,30 @@ own waste cut slices through both, and the far-zoom Darken blend overlays them. 
   cut; nothing found to put back), 16 of the 327; another 153 of the 327 had nothing to put back (many are pipe
   labels). At far zoom the Darken blend shows Tile 359's tan page edge as an orange line through Tile 338's houses
   north of Richardson St.
+
+## 4h. The public Atlas's placements (2027-01-01, SBOT-202)
+
+Joel: the Atlas's corrected positions replace the older ones here, built into a new folder beside the old files.
+
+- **What was built.** `1911 SANBORN BAKED/atlas placements 2027-01-01/` holds 25 maps: Tiles 2, 6, 7, 24, 28, 34, 37, 46,
+  56, 57, 66, 89, 205, 206, 208, 216, 247, 344, 347, 352, 474, 542, Joel's second 485, and the insets of 37 and 69; then
+  `placements.json` for every sheet, control points, and a merged far-zoom file, white backing, sheet index and tile
+  pyramid drawn with them. `JLS Master Map File with 1911 Sanborns v2.qgz` is the master with these files in place of
+  the old ones and nothing else changed. The old files and the first master are untouched.
+- **How** (`_local/claude/bake/atlas_placements/`, in this order: `build_sheet.py`, `fill_gaps.py`, `assemble.py`,
+  `build_tiles_moved.py`, `repoint_master.py`, `check_places.py`). One turn, one scale, one shift. Each sheet is remade from
+  its scan and keeps the finished file's cuts. The two insets and the second 485 are carried over from their finished
+  files, because no scan placement is on record for them. Ground cut away only because a neighbor drew it at the old,
+  wrong place is shown again where nothing else draws it (73,585 m2, most of it on Tile 34).
+- **Check.** Patches cut from the old pictures, laid where the Atlas puts them, are found within 0 to 6.1 m in the new files.
+  Of the Atlas's 40 maps, one is still over 15 m: Tile 528.
+- **Left as they are.** Tile 528: its page prints White City and, beside it, the Cyclorama and lake of Grant Park. Those parts
+  are right today within 7 m and White City is 883 m off, so no single placement fits the page. Tile 174: 11.5 m off at its
+  crossings, and whether it or Tile 173 is wrong is not settled (ATL-221). The other 13 are within 15 m.
+- **Tile 542** is printed at 100 feet to the inch, twice the others, so its 0.104 m a pixel is right.
+- **Still owed.** Seams were not redrawn: where a moved sheet meets its new neighbors, some margins and names overlap, and
+  a few gaps remain where a neighbor had been cut back for the old position. The RAID archive has no copies of the 25.
+- `v3_rebuild/placements.json` describes the old files, except Tile 6, whose true place is in `work_grid/tile-6/placed.json`.
 
 ## 4b. Safety net and records (added 2026-09-30 on a second review)
 
