@@ -158,6 +158,7 @@ Tile35 and Tile36 received bounded first-pass holds: the verified printed/index 
 
 Full account, rationale and commands: `ATLAS FINISHING.md`. The rules that must hold:
 
+- **Newer placements live in the public Atlas** (SBOT-202): `catalog/sanborn_refits.json` in the Atlas project (`2026 Files/26-048 CODE Atlanta Atlas`) holds corrected positions for 40 of these maps, Tiles 2 and 34 included. Where it differs from the baked files here, `placements.json` or the QGIS master, the Atlas is right. The Atlas reads the baked files by pixel, so never overwrite, move or rename one; a corrected sheet is built into a new folder.
 - QGIS draws baked files (colour and sharpening in the pixels), not recipes: each sheet layer at every zoom (its file's own overviews; Normal blend, `setAlphaBand(4)`). Darken on full-res sheets ghosts overlaps; Joel rejected it.
 - Joel's colour spec: paper pure white and matching on every sheet; fills pink #e29cac, orange #daa15a, yellow #edd24d, blue #89b2c7; black ink; unsharp mask 15% / 3.4 px / threshold 1. Change the look only in `tools/sanborn_paper.py`, then re-bake.
 - The uncompressed archive GeoTIFFs live on Skychief's ThunderBay RAID (`H:\2026 Files\26-032 Sanborn Georeferencer\1911 Atlanta Sanborns - archive GeoTIFF (uncompressed)\`), never on the MacBook. Keep the LOC .jp2 scans; every refit starts from them.
